@@ -120,3 +120,73 @@ sudo ./install.cirrus.driver.sh -i
 sudo ./install.cirrus.driver.sh -r
 ```
 
+Alpine Linux (AKMS):
+-------------
+
+Alpine Linux does not ship dkms; it uses **AKMS (Alpine Kernel Module Support)** instead:
+https://github.com/jirutka/akms
+
+AKMS builds modules in an unprivileged sandbox without network access. Build
+dependencies (`build-base`, the matching `linux-lts-dev` kernel build tree,
+`patch`, `xz`) are installed automatically in a disposable OverlayFS, so they
+do not have to be installed permanently on the system.
+
+The kernel `sound/hda` sources needed by this driver cannot be downloaded inside
+the AKMS sandbox, so this repository bundles the sources for Linux 7.3.9 in
+`akms/kernel-src/linux-7.3.9-sound-hda.tar.xz`. For another kernel version, see
+"Other kernel versions" below.
+
+**install driver via AKMS**
+
+```
+sudo apk add akms
+sudo ./install.cirrus.driver.sh --akms
+# or, on Alpine:
+sudo ./install-alpine.sh --akms
+reboot
+```
+
+The `--akms` action:
+
+- installs/refreshes the source tree in `/usr/src/snd_hda_macbookpro-0.1` so the
+  AKMS kernel hook can rebuild the driver after kernel upgrades
+- sets `modules_dest_path=/updates/akms` in `/etc/akms.conf`: AKMS's default
+  `kernel/extra/akms/` does not override the in-tree module of the same name in
+  depmod, while modules under `updates/` do
+- removes any legacy non-AKMS copy from `/lib/modules/*/updates/codecs/cirrus/`
+  and `/lib/modules/*/updates/dkms/` to avoid duplicate modules under `updates/`
+- runs `akms install -r /usr/src/snd_hda_macbookpro-0.1`, which builds against the
+  running kernel's build tree and installs
+  `/lib/modules/<kernelver>/updates/akms/snd-hda-codec-cs8409.ko.gz`
+- runs `depmod`
+
+On later kernel upgrades, the AKMS kernel hook (`/etc/kernel-hooks.d/20-akms.hook`)
+automatically uninstalls the module from the old kernel and rebuilds it for the
+new one.
+
+**check status / uninstall**
+
+```
+akms status snd_hda_macbookpro
+modinfo -k "$(uname -r)" -n snd-hda-codec-cs8409
+
+sudo ./install.cirrus.driver.sh --akms-remove
+```
+
+**Other kernel versions**
+
+`<version>` below is the kernel version without the Alpine `-0-lts` suffix, e.g.
+`7.3.9` for `7.3.9-0-lts`. The matching kernel source can be supplied in either form:
+
+- a full kernel tarball at `/var/cache/snd_hda_macbookpro/linux-<version>.tar.xz`
+  (preferred; read from the host inside the AKMS sandbox)
+- a minimal `sound/hda` archive at
+  `akms/kernel-src/linux-<version>-sound-hda.tar.xz` in the source tree
+
+If neither is present for the target kernel, the AKMS build falls back to the
+bundled 7.3.9 source and prints a warning. Stage the matching tarball and rebuild
+with `sudo akms install -r /usr/src/snd_hda_macbookpro-0.1` (or re-run `--akms`).
+
+The AKMS build requires Linux 6.17 or later. Direct (non-AKMS) one-shot install
+on Alpine is still available with `sudo ./install-alpine.sh`.
+

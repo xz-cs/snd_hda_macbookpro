@@ -1,0 +1,17 @@
+# AKMS metadata and build instructions for Alpine Linux.
+# See AKMBUILD(5) from https://github.com/jirutka/akms
+
+modname=snd_hda_macbookpro
+modver=0.1
+built_modules='build/hda/codecs/cirrus/snd-hda-codec-cs8409.ko'
+makedepends='patch xz'
+
+# The project Makefile expects a prepared and patched build/hda tree.
+# akms/build.sh prepares it inside $builddir from the bundled (or a cached
+# matching) kernel sound/hda source, then invokes the project Makefile.
+build() {
+	BUILDDIR="$builddir" \
+	KERNEL_VER="$kernel_ver" \
+	KERNEL_SRCDIR="$kernel_srcdir" \
+		sh "$builddir/akms/build.sh"
+}

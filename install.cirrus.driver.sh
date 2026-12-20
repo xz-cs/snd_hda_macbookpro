@@ -10,10 +10,14 @@ script_arguments_pre617="${@}"
 # Initialize empty variable to store the -k flag input safely
 TARGET_UNAME=""
 
+script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &>/dev/null && pwd)
+
 while [ $# -gt 0 ]
 do
     case $1 in
     -i|--install) dkms_action='install';;
+    -a|--akms) akms_action='install';;
+    -A|--akms-remove) akms_action='remove';;
     -k|--kernel) TARGET_UNAME=$2; [[ -z $TARGET_UNAME ]] && echo '-k|--kernel must be followed by a kernel version' && exit 1; shift;;
     -r|--remove) dkms_action='remove';;
     -u|--uninstall) dkms_action='remove';;
@@ -39,7 +43,19 @@ revpart3=$(echo $revision | cut -d '-' -f3)
 
 if [ $major_version -lt 6 -o \( $major_version -eq 6 -a $minor_version -lt 17 \) ]; then
 
+	if [[ -n $akms_action ]]; then
+		echo "AKMS build supports Linux 6.17 and later only (requested kernel: $UNAME)" >&2
+		exit 1
+	fi
 	exec ./install.cirrus.driver.pre617.sh $script_arguments_pre617
+fi
+
+if [[ $akms_action == 'install' ]]; then
+	AKMS_TARGET_KERNEL="$TARGET_UNAME" bash "$script_dir/akms.sh"
+	exit 0
+elif [[ $akms_action == 'remove' ]]; then
+	AKMS_TARGET_KERNEL="$TARGET_UNAME" bash "$script_dir/akms.sh" -r
+	exit 0
 fi
 
 # keeping this code around in case need it for older versions later on
@@ -93,8 +109,13 @@ isdebian=0
 isfedora=0
 isarch=0
 isvoid=0
+isalpine=0
 
-if [ -d /usr/src/linux-headers-${UNAME} ]; then
+if [ -f /etc/alpine-release ] && [ -d /usr/src/linux-headers-${UNAME} ]; then
+	# Alpine Linux (provided by the linux-lts-dev package)
+	isalpine=1
+	:
+elif [ -d /usr/src/linux-headers-${UNAME} ]; then
 	# Debian Based Distro
 	isdebian=1
 	:
@@ -116,12 +137,14 @@ else
 	echo "Fedora: /usr/src/kernels/${UNAME}"
 	echo "Arch: /usr/lib/modules/${UNAME}"
 	echo "Void: /usr/src/kernel-headers-${UNAME}"
+	echo "Alpine: /usr/src/linux-headers-${UNAME} (from linux-lts-dev)"
 	echo "assuming the linux kernel headers package is not installed"
 	echo "please install the appropriate linux kernel headers package:"
 	echo "Debian/Ubuntu: sudo apt install linux-headers-${UNAME}"
 	echo "Fedora: sudo dnf install kernel-headers"
 	echo "Arch (also Manjaro): Linux: sudo pacman -S linux-headers"
 	echo "Void Linux: xbps-install -S linux-headers"
+	echo "Alpine Linux: sudo apk add bash linux-lts-dev"
 
 	exit 1
 
@@ -187,20 +210,26 @@ else
 
 	set +e
 
-	# attempt to download linux-x.x.x.tar.xz kernel
-	wget -c https://cdn.kernel.org/pub/linux/kernel/v$major_version.x/linux-$kernel_version.tar.xz -P $build_dir
+	# use a complete cached archive if one is already present (eg. offline/pre-downloaded)
+	kernel_tarball="$build_dir/linux-$kernel_version.tar.xz"
+	if [[ -s $kernel_tarball ]] && unxz -t "$kernel_tarball" 2>/dev/null; then
+		echo "Using existing kernel source archive: $kernel_tarball"
+	else
+		# attempt to download linux-x.x.x.tar.xz kernel
+		wget -c https://cdn.kernel.org/pub/linux/kernel/v$major_version.x/linux-$kernel_version.tar.xz -P $build_dir
 
-	if [[ $? -ne 0 ]]; then
-		echo "Failed to download linux-$kernel_version.tar.xz"
-		echo "Trying to download base kernel version linux-$major_version.$minor_version.tar.xz"
-		echo "This may lead to build failures as too old"
-		echo "If this is an Ubuntu-based distribution this almost certainly will fail to build"
-		echo ""
-   		# if first attempt fails, attempt to download linux-x.x.tar.xz kernel
-   		kernel_version=$major_version.$minor_version
-   		wget -c https://cdn.kernel.org/pub/linux/kernel/v$major_version.x/linux-$kernel_version.tar.xz -P $build_dir
+		if [[ $? -ne 0 ]]; then
+			echo "Failed to download linux-$kernel_version.tar.xz"
+			echo "Trying to download base kernel version linux-$major_version.$minor_version.tar.xz"
+			echo "This may lead to build failures as too old"
+			echo "If this is an Ubuntu-based distribution this almost certainly will fail to build"
+			echo ""
+			# if first attempt fails, attempt to download linux-x.x.tar.xz kernel
+			kernel_version=$major_version.$minor_version
+			wget -c https://cdn.kernel.org/pub/linux/kernel/v$major_version.x/linux-$kernel_version.tar.xz -P $build_dir
 
-		[[ $? -ne 0 ]] && echo "kernel could not be downloaded...exiting" && exit
+			[[ $? -ne 0 ]] && echo "kernel could not be downloaded...exiting" && exit
+		fi
 	fi
 
 	set -e
